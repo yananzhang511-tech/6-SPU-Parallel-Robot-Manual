@@ -1,0 +1,95 @@
+void CMy6DofsWaveSimulationPlatformDlg::OnBnClickedFilectrl2()
+{
+	// ========== 圆形轨迹参数 ==========
+	double radius = 30.0;           // 半径 (mm)
+	double centerX = 0.0;           // 圆心 X
+	double centerY = 0.0;           // 圆心 Y
+	double fixedZ = CenterH;        // 固定 Z 高度（中位）
+	int segments = 120;             // 分段数
+	double totalTime = 12.0;        // 整圈运动总时间 (秒)
+	double segTime = totalTime / segments;  // 每段时间 (秒)
+
+	// 生成圆上点 (0 ~ segments)
+	std::vector<double> targetX(segments + 1);
+	std::vector<double> targetY(segments + 1);
+	for (int i = 0; i <= segments; i++) {
+		double angle = 2.0 * M_PI * i / segments;
+		targetX[i] = centerX + radius * cos(angle);
+		targetY[i] = centerY + radius * sin(angle);
+	}
+
+	// ---------- 1. 顺滑移动到圆的起点 (targetX[0], targetY[0]) ----------
+	double startPos[3] = { targetX[0], targetY[0], fixedZ };
+	double startOri[3] = { 0.0, 0.0, 0.0 };
+	rtn = PToP(startPos, startOri, 2.0);
+	if (rtn != 0) {
+		MessageBox("无法移动到圆形起点，请检查位置", "错误");
+		return;
+	}
+
+	// 执行移动到起点的 PT 运动
+	int Nt0 = round(2.0 / dltT);
+	dlt = 0;
+	for (int axis = 1; axis <= 6; axis++) {
+		sRtn = GTN_PrfPt(1, axis, PT_MODE_DYNAMIC);
+		sRtn = GTN_PtClear(1, axis);
+		sRtn = GTN_SetPtMemory(1, axis, 1);
+	}
+	for (int i = 1; i <= Nt0; i++) {
+		for (int axis = 1; axis <= 6; axis++) {
+			short space;
+			sRtn = GTN_PtSpace(1, axis, &space);
+			if (space > 0) {
+				double pulse = (Legd[axis - 1][i] - Legd[axis - 1][0]) * LtoP;
+				sRtn = GTN_PtData(1, axis, pulse, dlt);
+			}
+		}
+		dlt += (long)(dltT * 1000);
+	}
+	sRtn = GTN_PtStart(1, 0x3f);
+	// 等待移动到起点完成（固定延时，比运动时间多 0.1 秒）
+	Sleep(2100);
+
+	// ---------- 2. 画圆循环 ----------
+	for (int seg = 1; seg <= segments; seg++) {
+		if (tflag4) {
+			sRtn = GTN_Stop(1, 0x3f, 0x3f);
+			break;
+		}
+
+		double target_pos[6] = { targetX[seg], targetY[seg], fixedZ, 0.0, 0.0, 0.0 };
+		double lP1[3] = { target_pos[0], target_pos[1], target_pos[2] };
+		double lR1[3] = { 0.0, 0.0, 0.0 };
+
+		rtn = PToP(lP1, lR1, segTime);
+		if (rtn != 0) {
+			MessageBox("逆运动学规划失败", "错误");
+			break;
+		}
+
+		int Nt = round(segTime / dltT);
+		dlt = 0;
+
+		// 重新配置 PT 模式
+		for (int axis = 1; axis <= 6; axis++) {
+			sRtn = GTN_PrfPt(1, axis, PT_MODE_DYNAMIC);
+			sRtn = GTN_PtClear(1, axis);
+			sRtn = GTN_SetPtMemory(1, axis, 1);
+		}
+
+		for (int i = 1; i <= Nt; i++) {
+			for (int axis = 1; axis <= 6; axis++) {
+				short space;
+				sRtn = GTN_PtSpace(1, axis, &space);
+				if (space > 0) {
+					double pulse = (Legd[axis - 1][i] - Legd[axis - 1][0]) * LtoP;
+					sRtn = GTN_PtData(1, axis, pulse, dlt);
+				}
+			}
+			dlt += (long)(dltT * 1000);
+		}
+
+		sRtn = GTN_PtStart(1, 0x3f);
+		Sleep((DWORD)(segTime * 1000));   // 固定延时等待本段完成
+	}
+}
